@@ -1,0 +1,22 @@
+# Dependencias
+node_modules/
+
+# Entorno y secretos: .env nunca se sube; .env.example sí.
+.env
+.env.*
+!.env.example
+
+# Build y cobertura
+dist/
+coverage/
+*.log
+
+# Editores y sistema
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Volumen local de PostgreSQL si se monta dentro del repo
+pgdata/
