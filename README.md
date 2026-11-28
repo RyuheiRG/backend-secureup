@@ -2,43 +2,103 @@
 
 API REST del proyecto académico **SecureUP** (Desarrollo de Aplicaciones Móviles, U3). La consume la app Android: https://github.com/RyuheiRG/SecureUP.
 
-> **Estado:** en construcción. Todavía no hay código; el orden de implementación está en [`AGENTS.md`](AGENTS.md) §9.
 > **Contrato:** [`BACKEND.md`](BACKEND.md) es la fuente de verdad de rutas, campos, esquema y criptografía.
+> **Reglas de trabajo:** [`AGENTS.md`](AGENTS.md).
 
 ## Qué hace
 
 1. Registra y autentica usuarios con `auth_hash`, nunca con la contraseña maestra.
 2. Emite y verifica JWT de vida corta.
-3. Guarda blobs cifrados de la bóveda sin poder descifrarlos.
+3. Guarda blobs cifrados de la bóveda sin poder descifrarlos (26.3.1).
 4. Hace de proxy a Google Safe Browsing.
 5. Elimina la cuenta y sus datos en cascada (pendiente de diseño).
 
 El servidor **nunca** ve la contraseña maestra, la `vaultKey` ni el contenido en claro de la bóveda.
 
+## Estado
+
+Fase 5: autenticación con Argon2id y JWT, más `POST /api/qr-check` con validación
+de URL, proxy a Google Safe Browsing, caché y rate limit. La llamada real a Safe
+Browsing está probada con una URL segura y las URLs de prueba de Google
+(`testsafebrowsing.appspot.com`). Faltan el CRUD de la bóveda (26.3.1) y
+eliminar cuenta (pendiente de diseño).
+
 ## Stack
 
-Node.js LTS (22) · Express 5 · PostgreSQL 16 · Docker Compose.
+Node.js 22 o superior (probado con 24) · Express 5 · PostgreSQL 16 · `@node-rs/argon2` · `jose` · `zod` · `pg`.
 
 ## Puesta en marcha
 
-> Requiere Node.js 22+, Docker y `docker compose`. Estos comandos aplican cuando exista el esqueleto descrito en `AGENTS.md` §9.
+Requiere Docker Desktop y un `.env` local (ignorado por Git):
 
-```bash
+```powershell
 cp .env.example .env      # completar los valores CAMBIAR
-docker compose up -d      # api + postgres
-npm install
-npm test
+docker compose up -d --build
+docker compose ps
+curl http://localhost:8080/health
 ```
 
-La API queda en `http://localhost:8080` y `GET /health` debe responder `{"status":"ok"}`.
+- API: `http://localhost:8080`, publicada solo en `127.0.0.1`.
+- PostgreSQL: sin puertos publicados, solo en la red interna de Docker.
+- `docker compose down` conserva los datos; `docker compose down -v` los borra (**destructivo**).
 
-## Documentación
+Respuesta esperada de `/health`:
 
-- [`BACKEND.md`](BACKEND.md): contrato completo (endpoints, esquema, criptografía, despliegue).
-- [`AGENTS.md`](AGENTS.md): reglas de trabajo del repositorio.
+```json
+{ "status": "ok", "uptime_seconds": 12 }
+```
+
+## Endpoints
+
+| Método | Ruta | Auth | Estado |
+|---|---|---|---|
+| GET | `/health` | No | Listo |
+| GET | `/api/auth/salt?email=` | No | Listo |
+| POST | `/api/auth/register` | No | Listo |
+| POST | `/api/auth/login` | No | Listo |
+| POST | `/api/qr-check` | Sí | Listo (sin API key: `503`) |
+
+### Flujo de autenticación
+
+1. La app pide `GET /api/auth/salt?email=...`.
+2. Deriva en el dispositivo `masterKey`, `auth_hash` y `vaultKey` (PBKDF2 + HKDF).
+3. Envía `auth_hash` a `POST /api/auth/register` o `POST /api/auth/login`.
+4. El servidor guarda **Argon2id(auth_hash)** en `auth_verifier` y devuelve un JWT.
+
+Argon2id: `memoryCost=19456`, `timeCost=2`, `parallelism=1`, `outputLen=32`. JWT HS256 de 30 minutos con `iss`, `aud` y `sub`; no hay refresh token. Para correos desconocidos el salt es determinista y estable, y el error de login es genérico con un verificador señuelo para igualar tiempos.
+
+### Verificación de QR
+
+`POST /api/qr-check` requiere `Authorization: Bearer <jwt>` y `{ "url": "https://..." }`. Valida esquema `http`/`https`, longitud y ausencia de credenciales embebidas; consulta `threatMatches:find` de Google Safe Browsing; responde `SAFE` o `DANGEROUS` con `threats`, `checked_at` y `cached`. Si falla el upstream o falta la API key, responde `503 UPSTREAM_UNAVAILABLE` (fail-closed). Caché de 5 minutos para `SAFE` y la indicada por Google para `DANGEROUS`. Rate limit: 20/min por usuario autenticado.
+
+## Base de datos y migraciones
+
+Las migraciones SQL viven en `src/db/migrations/` y se aplican automáticamente al arrancar el API. El runner registra cada archivo en `schema_migrations` y usa un advisory lock para evitar ejecuciones simultáneas. Tablas: `users`, `vault_entries` y `scan_history` (esta última reservada; el historial de esta entrega se guarda en Room, en el teléfono).
+
+Para aplicarlas manualmente:
+
+```powershell
+docker compose exec api npm run db:migrate
+```
+
+## Pruebas
+
+```powershell
+npm run lint               # verificación de sintaxis de src/ y test/
+npm test                   # 19 pruebas unitarias
+.\scripts\test-integration.ps1   # integración contra API y base reales
+npm audit --omit=dev
+```
+
+El script de integración copia `test/` al contenedor, ejecuta las pruebas y reinicia el API para limpiar los rate limits en memoria. Las pruebas unitarias usan un upstream falso; la integración real con Google se comprobó con `https://example.com/` y las URLs de prueba de `testsafebrowsing.appspot.com`.
+
+## Variables de entorno
+
+`.env` está en `.gitignore` y nunca se sube. `.env.example` documenta todas las variables con valores `CAMBIAR`. Al arrancar se validan las obligatorias y los rangos de KDF/JWT. `SAFE_BROWSING_API_KEY` es opcional: si falta, el API arranca con un warning y `/api/qr-check` responde `503`.
 
 ## Seguridad
 
-- Sin secretos en el repositorio: todo va en `.env`, que está en `.gitignore`.
-- Solo HTTPS en producción; la base de datos no se expone fuera de la red de Docker.
-- No se registran contraseñas, `auth_hash`, tokens ni blobs.
+- Sin secretos en el repositorio: todo va en `.env`.
+- Solo HTTPS en producción; la base de datos no se expone fuera de Docker.
+- No se registran contraseñas, `auth_hash`, tokens, `Authorization` ni blobs.
+- Errores con formato único de `BACKEND.md` §5.1; nunca stack traces.
