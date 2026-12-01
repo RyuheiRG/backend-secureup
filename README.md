@@ -41,7 +41,7 @@ curl http://127.0.0.1:8080/health
 - API: `http://127.0.0.1:8080`, publicada solo en loopback.
 - PostgreSQL: sin puertos publicados, solo en la red interna de Docker.
 - `docker compose down` conserva los datos; `docker compose down -v` los borra (**destructivo**).
-- En una base nueva, `db/init/001-app-role.sh` crea el rol limitado `secureup_app`. Si el volumen `pgdata` ya existía, el script no se ejecuta: recrea la base con `down -v` o crea el rol a mano.
+- En una base nueva, `db/init/001-app-role.sh` crea el rol limitado `secureup_app`. Si el volumen `pgdata` ya existía, el script no se ejecuta: crea el rol a mano con el SQL de ese archivo o, solo en desarrollo, recrea la base con `docker compose down -v` (**destructivo**).
 
 Respuesta esperada de `/health`:
 
