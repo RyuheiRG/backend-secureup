@@ -139,6 +139,43 @@ test('convierte fallos del upstream en 503', async () => {
   );
 });
 
+test('convierte un timeout en 503', async () => {
+  const service = createSafeBrowsingService({
+    apiKey: 'test-key',
+    fetchImpl: async () => {
+      const error = new Error('timeout');
+      error.name = 'TimeoutError';
+      throw error;
+    },
+    timeoutMs: 1,
+  });
+
+  await assert.rejects(
+    () => service.checkUrl('https://example.com'),
+    (error) => {
+      assert.equal(error.status, 503);
+      assert.equal(error.code, 'UPSTREAM_UNAVAILABLE');
+      return true;
+    },
+  );
+});
+
+test('convierte una respuesta JSON inválida en 503', async () => {
+  const service = createSafeBrowsingService({
+    apiKey: 'test-key',
+    fetchImpl: async () => new Response('no-json', { status: 200 }),
+  });
+
+  await assert.rejects(
+    () => service.checkUrl('https://example.com'),
+    (error) => {
+      assert.equal(error.status, 503);
+      assert.equal(error.code, 'UPSTREAM_UNAVAILABLE');
+      return true;
+    },
+  );
+});
+
 test('envía la URL normalizada y los tipos de amenaza', async () => {
   let captured;
 

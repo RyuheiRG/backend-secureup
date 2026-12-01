@@ -2,11 +2,12 @@ import app from './app.js';
 import { env } from './config/env.js';
 import { runMigrations } from './db/migrate.js';
 import { pool } from './db/pool.js';
+import { logger } from './logger.js';
 import { getDummyVerifier } from './services/password.service.js';
 
 async function start() {
   if (!env.safeBrowsingApiKey) {
-    console.warn('SAFE_BROWSING_API_KEY is not configured; /api/qr-check will return 503');
+    logger.warn('SAFE_BROWSING_API_KEY is not configured; /api/qr-check will return 503');
   }
 
   // Se genera antes de aceptar tráfico para igualar tiempos en login.
@@ -14,7 +15,7 @@ async function start() {
   await runMigrations();
 
   const server = app.listen(env.port, () => {
-    console.log(`SecureUP API listening on port ${env.port}`);
+    logger.info({ port: env.port }, 'SecureUP API listening');
   });
 
   let shuttingDown = false;
@@ -22,7 +23,7 @@ async function start() {
   function shutdown(signal) {
     if (shuttingDown) return;
     shuttingDown = true;
-    console.log(`${signal} received, shutting down`);
+    logger.info({ signal }, 'shutdown requested');
 
     server.close(async () => {
       await pool.end();
@@ -35,9 +36,7 @@ async function start() {
 }
 
 start().catch((error) => {
-  console.error('Failed to start:', error.message);
-  if (error.cause?.message) {
-    console.error('Cause:', error.cause.message);
-  }
-  process.exit(1);
+  logger.fatal({ err: error }, 'failed to start');
+  process.exitCode = 1;
+  logger.flush(() => process.exit(1));
 });

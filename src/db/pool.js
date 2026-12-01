@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { env } from '../config/env.js';
+import { logger } from '../logger.js';
 
 const { Pool } = pg;
 
@@ -11,5 +12,5 @@ export const pool = new Pool({
 });
 
 pool.on('error', (error) => {
-  console.error('Unexpected database error:', error.message);
+  logger.error({ err: error }, 'unexpected database error');
 });

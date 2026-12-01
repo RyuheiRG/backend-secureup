@@ -57,3 +57,49 @@ test('rechaza campos desconocidos', () => {
     }),
   );
 });
+
+test('rechaza base64 no canónico o sin padding', () => {
+  const withoutPadding = authHash.replace(/=+$/, '');
+
+  assert.throws(() =>
+    loginSchema.parse({
+      email: 'ana@example.com',
+      auth_hash: withoutPadding,
+    }),
+  );
+});
+
+test('rechaza kdf_version distinto de 1', () => {
+  assert.throws(() =>
+    registerSchema.parse({
+      ...validRegister,
+      kdf_version: 2,
+    }),
+  );
+});
+
+test('rechaza kdf_iterations fuera del máximo', () => {
+  assert.throws(() =>
+    registerSchema.parse({
+      ...validRegister,
+      kdf_iterations: 3000001,
+    }),
+  );
+});
+
+test('rechaza un kdf_salt de 15 bytes', () => {
+  assert.throws(() =>
+    registerSchema.parse({
+      ...validRegister,
+      kdf_salt: Buffer.alloc(15, 2).toString('base64'),
+    }),
+  );
+});
+
+test('rechaza un correo de más de 254 caracteres', () => {
+  assert.throws(() =>
+    saltQuerySchema.parse({
+      email: `${'a'.repeat(245)}@example.com`,
+    }),
+  );
+});

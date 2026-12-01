@@ -1,40 +1,22 @@
+import { ipKeyGenerator, rateLimit as createRateLimiter } from 'express-rate-limit';
 import { HttpError } from '../utils/HttpError.js';
 
-export function rateLimit({
-  windowMs,
-  max,
-  keyGenerator = (req) => req.ip ?? 'unknown',
-}) {
-  const buckets = new Map();
+export function rateLimit({ windowMs, max, keyGenerator }) {
+  return createRateLimiter({
+    windowMs,
+    limit: max,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    keyGenerator: keyGenerator ?? ((req) => (req.ip ? ipKeyGenerator(req.ip) : 'unknown')),
+    handler(req, res, next) {
+      const resetTime = req.rateLimit?.resetTime;
+      const resetMs = resetTime instanceof Date ? resetTime.getTime() : Number(resetTime);
+      const retryAfter = Number.isFinite(resetMs)
+        ? Math.max(1, Math.ceil((resetMs - Date.now()) / 1000))
+        : Math.ceil(windowMs / 1000);
 
-  const cleanup = setInterval(() => {
-    const now = Date.now();
-    for (const [key, bucket] of buckets) {
-      if (bucket.resetAt <= now) {
-        buckets.delete(key);
-      }
-    }
-  }, Math.min(windowMs, 60_000));
-  cleanup.unref();
-
-  return function rateLimitMiddleware(req, res, next) {
-    const now = Date.now();
-    const key = keyGenerator(req);
-    let bucket = buckets.get(key);
-
-    if (!bucket || bucket.resetAt <= now) {
-      bucket = { count: 0, resetAt: now + windowMs };
-      buckets.set(key, bucket);
-    }
-
-    bucket.count += 1;
-
-    if (bucket.count > max) {
-      const retryAfter = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
       res.setHeader('Retry-After', String(retryAfter));
-      return next(new HttpError(429, 'RATE_LIMITED', 'Demasiadas peticiones'));
-    }
-
-    next();
-  };
+      next(new HttpError(429, 'RATE_LIMITED', 'Demasiadas peticiones'));
+    },
+  });
 }

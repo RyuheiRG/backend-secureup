@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHmac, pbkdf2Sync, randomBytes, randomUUID } from 'node:crypto';
 import test, { after } from 'node:test';
+import { SignJWT } from 'jose';
+import { env } from '../../src/config/env.js';
 import { pool } from '../../src/db/pool.js';
 import { verifyAccessToken } from '../../src/services/jwt.service.js';
 
@@ -42,6 +44,14 @@ function deriveAuthHash(password, saltBase64, iterations) {
 after(async () => {
   await pool.query('DELETE FROM users WHERE email = ANY($1)', [[email, wrongSaltEmail]]);
   await pool.end();
+});
+
+test('health responde sin autenticación', async () => {
+  const { response, body } = await request('/health');
+
+  assert.equal(response.status, 200);
+  assert.equal(body.status, 'ok');
+  assert.equal(typeof body.uptime_seconds, 'number');
 });
 
 test('el salt es estable para un correo desconocido', async () => {
@@ -133,6 +143,21 @@ test('rechaza un auth_hash incorrecto con un error genérico', async () => {
   assert.equal(body.error.code, 'INVALID_CREDENTIALS');
 });
 
+test('un correo inexistente devuelve el mismo error genérico', async () => {
+  const missingEmail = `missing-${randomUUID()}@example.com`;
+  const { response, body } = await request('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({
+      email: missingEmail,
+      auth_hash: randomBytes(32).toString('base64'),
+    }),
+  });
+
+  assert.equal(response.status, 401);
+  assert.equal(body.error.code, 'INVALID_CREDENTIALS');
+  assert.equal(body.error.message, 'Credenciales incorrectas');
+});
+
 test('rechaza un registro duplicado', async () => {
   const { response, body } = await request('/api/auth/register', {
     method: 'POST',
@@ -183,6 +208,48 @@ test('las rutas desconocidas usan el formato único de error', async () => {
 
   assert.equal(response.status, 404);
   assert.equal(body.error.code, 'NOT_FOUND');
+  assert.equal(body.error.request_id, response.headers.get('x-request-id'));
+});
+
+test('rechaza un JWT vencido con TOKEN_EXPIRED', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const secret = new Uint8Array(Buffer.from(env.jwtSecret, 'base64'));
+
+  const token = await new SignJWT({})
+    .setProtectedHeader({ alg: 'HS256' })
+    .setSubject(randomUUID())
+    .setIssuer(env.jwtIssuer)
+    .setAudience(env.jwtAudience)
+    .setIssuedAt(now - 3600)
+    .setExpirationTime(now - 1800)
+    .sign(secret);
+
+  const { response, body } = await request('/api/qr-check', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ url: 'https://example.com/' }),
+  });
+
+  assert.equal(response.status, 401);
+  assert.equal(body.error.code, 'TOKEN_EXPIRED');
+});
+
+test('rechaza JSON inválido y cuerpos demasiado grandes', async () => {
+  const malformed = await request('/api/auth/login', {
+    method: 'POST',
+    body: '{',
+  });
+
+  assert.equal(malformed.response.status, 400);
+  assert.equal(malformed.body.error.code, 'VALIDATION_ERROR');
+
+  const tooLarge = await request('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email: `${'a'.repeat(1_100_000)}@example.com` }),
+  });
+
+  assert.equal(tooLarge.response.status, 413);
+  assert.equal(tooLarge.body.error.code, 'PAYLOAD_TOO_LARGE');
 });
 
 test('limita los intentos de login repetidos', async () => {
