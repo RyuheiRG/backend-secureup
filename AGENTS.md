@@ -35,7 +35,7 @@ tiempo real, notificaciones push, panel web, iOS, biometría.
 
 | Pieza | Elección |
 | --- | --- |
-| Runtime | Node.js LTS (22) |
+| Runtime | Node.js LTS (22 o la LTS vigente) |
 | Framework | Express 5 |
 | Base de datos | PostgreSQL 16+, driver `pg` (sin ORM) |
 | Validación | `zod` |
@@ -116,7 +116,10 @@ Estado por endpoint:
 ## 6. Base de datos
 
 - Esquema y SQL inicial: `BACKEND.md` §3.
-- Migraciones versionadas en `db/migrations` (`001_init.sql`, `002_...`).
+- Migraciones versionadas en `src/db/migrations` (`001_init.sql`, `002_...`).
+- La API consulta con `secureup_app` (solo `SELECT/INSERT/UPDATE/DELETE`); las
+  migraciones usan `MIGRATION_DATABASE_URL` con el rol owner. El rol de app se
+  crea en `db/init/001-app-role.sh`.
 - Integridad en la base, no solo en el código: `UNIQUE(email)`, FK con
   `ON DELETE CASCADE`, `NOT NULL`, `CHECK` de rangos.
 - `email` en `CITEXT` y normalizado a `trim().toLowerCase()`.
@@ -126,8 +129,11 @@ Estado por endpoint:
 
 ## 7. Git y flujo de trabajo
 
-- `main` es la rama estable; el desarrollo entra por PR desde `feature/*`
-  (`feature/auth-endpoints`, `feature/qr-check`).
+- `main` es la rama estable; solo recibe merges desde `develop` al cerrar una
+  entrega.
+- `develop` es la rama de integración. Cada cambio entra por una rama
+  `feature/<tema>` o `fix/<tema>` creada desde `develop` y se integra con PR a
+  `develop` (`feature/auth-endpoints`, `fix/backend-contract-compliance`).
 - Commits en inglés, pequeños, con conventional commits (`feat:`, `fix:`,
   `docs:`, `test:`, `chore:`). Un commit = un cambio con sentido propio.
 - Nunca `git push --force` ni `git reset --hard` sin que se pida.
@@ -146,6 +152,7 @@ endpoint, cubre como mínimo:
 - Aislamiento entre usuarios: B no puede leer ni borrar lo de A → `404`.
 - Que no se pueda enumerar cuentas: mismo cuerpo y tiempo exista o no el correo.
 - Rate limit → `429` con `Retry-After`.
+- Logs sin `Authorization`, `auth_hash`, blobs ni cuerpos de auth/vault.
 
 ## 9. Orden de implementación
 
