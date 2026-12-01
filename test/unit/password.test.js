@@ -11,7 +11,7 @@ test('hashea y verifica un auth_hash con Argon2id', async () => {
   const authHash = randomBytes(32);
   const verifier = await hashAuthHash(authHash);
 
-  assert.match(verifier, /^\$argon2id\$/);
+  assert.match(verifier, /^\$argon2id\$v=19\$m=19456,t=2,p=1\$/);
   assert.equal(await verifyAuthHash(verifier, authHash), true);
   assert.equal(await verifyAuthHash(verifier, randomBytes(32)), false);
 });

@@ -76,9 +76,11 @@ secureup-backend/
 ├── src/
 │   ├── app.js                 # express, middlewares, rutas
 │   ├── server.js              # arranque y cierre ordenado
+│   ├── logger.js              # pino con redacción de campos sensibles
 │   ├── config/env.js          # lee y valida variables de entorno
 │   ├── db/
-│   │   ├── pool.js            # pg.Pool
+│   │   ├── pool.js            # pg.Pool (rol de app)
+│   │   ├── migrate.js         # runner con MIGRATION_DATABASE_URL
 │   │   └── migrations/        # SQL versionado (001_init.sql, ...)
 │   ├── middleware/
 │   │   ├── auth.js            # verifica JWT
@@ -94,6 +96,8 @@ secureup-backend/
 │       ├── auth.service.js
 │       ├── vault.service.js
 │       └── safeBrowsing.service.js
+├── db/
+│   └── init/001-app-role.sh   # rol limitado secureup_app
 ├── test/
 ├── scripts/
 │   └── derive-test-keys.js
@@ -632,14 +636,15 @@ Responde `429` con `Retry-After`. Si hay proxy inverso, configura `app.set('trus
 
 ### 7.3 Logs
 
-- `pino` con `redact`: `req.headers.authorization`, `req.body.auth_hash`, `req.body.current_auth_hash`, `req.body.new_auth_hash`, `req.body.blob`, `req.body.password`.
-- Registra método, ruta, estado, duración y `request_id`; no el cuerpo.
+- `pino` con `redact`: `req.headers`, `req.body` y `req.query` completos, más los campos sensibles de nivel superior (`auth_hash`, `current_auth_hash`, `new_auth_hash`, `blob`, `password`).
+- Registra método, ruta sin query, estado, duración y `request_id`; no el cuerpo.
 - Nivel `info` en producción; `debug` solo local y nunca con cuerpos de auth/vault.
 
 ### 7.4 Base de datos
 
 - Usuario de aplicación sin privilegios de superusuario: solo `SELECT/INSERT/UPDATE/DELETE` en sus tablas.
 - Migraciones con un usuario distinto o con permisos temporales.
+- Implementación: `DATABASE_URL` usa el rol `secureup_app`; `MIGRATION_DATABASE_URL` usa el owner y solo se emplea al aplicar migraciones. El rol limitado se crea en `db/init/001-app-role.sh`.
 - Copias de seguridad diarias con `pg_dump`, comprimidas y cifradas; retención 7 diarias / 4 semanales / 12 mensuales como mínimo.
 - Aunque la base solo tenga hashes y blobs cifrados, sigue siendo sensible.
 
@@ -697,7 +702,8 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
     depends_on:
-      - db
+      db:
+        condition: service_healthy
 
   db:
     image: postgres:16-alpine
@@ -706,8 +712,15 @@ services:
       POSTGRES_DB: secureup
       POSTGRES_USER: secureup
       POSTGRES_PASSWORD: ${DB_PASSWORD}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD}
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U secureup -d secureup"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     # Sin "ports": la base no se expone fuera de la red de Docker.
 
 volumes:
@@ -763,8 +776,12 @@ NODE_ENV=production
 PORT=8080
 
 # PostgreSQL (contenedor "db" en docker compose)
-DATABASE_URL=postgres://secureup:CAMBIAR@db:5432/secureup
+# DATABASE_URL usa el rol limitado de la API; MIGRATION_DATABASE_URL, el owner
+# que solo se usa para migrar. Cada password debe coincidir con su variable.
+DATABASE_URL=postgres://secureup_app:CAMBIAR@db:5432/secureup
+MIGRATION_DATABASE_URL=postgres://secureup:CAMBIAR@db:5432/secureup
 DB_PASSWORD=CAMBIAR
+DB_APP_PASSWORD=CAMBIAR
 
 # JWT: 32 bytes aleatorios en base64
 JWT_SECRET=CAMBIAR
@@ -785,7 +802,7 @@ QR_CACHE_TTL_SECONDS=300
 PENDING_SALT_SECRET=CAMBIAR
 ```
 
-Genera cada secreto con `openssl rand -base64 32`. Valida al arrancar que ninguna variable obligatoria tenga el valor `CAMBIAR`; si falta una, el proceso debe negarse a iniciar.
+Genera `JWT_SECRET` y `PENDING_SALT_SECRET` con `openssl rand -base64 32`; para `DB_PASSWORD` y `DB_APP_PASSWORD` usa `openssl rand -hex 32`, porque van embebidos en una URL y base64 puede producir caracteres que la rompan. Valida al arrancar que ninguna variable obligatoria tenga el valor `CAMBIAR`; si falta una, el proceso debe negarse a iniciar.
 
 ---
 
@@ -896,20 +913,20 @@ curl -s "https://safebrowsing.googleapis.com/v4/threatMatches:find?key=$SAFE_BRO
 
 ### 10.5 Casos de prueba obligatorios
 
-- [ ] Registro correcto → `201` con token; login inmediato → `200`.
-- [ ] Registro con correo repetido → `409 EMAIL_TAKEN`.
-- [ ] Login con `auth_hash` incorrecto → `401 INVALID_CREDENTIALS`.
-- [ ] Login con correo inexistente → `401` **idéntico** en cuerpo y tiempo al anterior.
-- [ ] `GET /salt` dos veces para un correo inexistente → mismo salt, misma forma.
-- [ ] Token ausente, alterado o vencido → `401`.
+- [x] Registro correcto → `201` con token; login inmediato → `200`.
+- [x] Registro con correo repetido → `409 EMAIL_TAKEN`.
+- [x] Login con `auth_hash` incorrecto → `401 INVALID_CREDENTIALS`.
+- [x] Login con correo inexistente → `401` **idéntico** en cuerpo y tiempo al anterior.
+- [x] `GET /salt` dos veces para un correo inexistente → mismo salt, misma forma.
+- [x] Token ausente, alterado o vencido → `401`.
 - [ ] Usuario B no puede leer, actualizar ni borrar una entrada de A → `404`.
 - [ ] Blob de 28 bytes → `400`; de 4097 bytes → `400`/`413`.
-- [ ] URL `javascript:alert(1)` en `/qr-check` → `400`.
-- [ ] URL con credenciales embebidas → `400`.
-- [ ] `/qr-check` con Safe Browsing caído → `503` y la app conserva su veredicto local.
-- [ ] Rate limit → `429` con `Retry-After`.
+- [x] URL `javascript:alert(1)` en `/qr-check` → `400`.
+- [x] URL con credenciales embebidas → `400`.
+- [x] `/qr-check` con Safe Browsing caído → `503` y la app conserva su veredicto local.
+- [x] Rate limit → `429` con `Retry-After`.
 - [ ] `DELETE /api/user` (cuando exista) borra bóveda e historial en cascada.
-- [ ] `npm audit --omit=dev` sin vulnerabilidades altas/críticas.
+- [x] `npm audit --omit=dev` sin vulnerabilidades altas/críticas.
 
 ---
 
@@ -944,19 +961,19 @@ Para que el equipo de la app conecte Retrofit sin sorpresas:
 
 ## 13. Checklist de entrega del backend
 
-- [ ] Repo creado con `README`, `.env.example`, `.gitignore` y este contrato copiado.
-- [ ] Migraciones aplicadas en una base limpia.
-- [ ] `/health` responde.
-- [ ] Salt, registro y login funcionando con el script de prueba.
-- [ ] Argon2id verificado (revisar el PHC guardado, nunca el `auth_hash`).
-- [ ] JWT con expiración y verificación de `iss`/`aud`.
+- [x] Repo creado con `README`, `.env.example`, `.gitignore` y este contrato copiado.
+- [x] Migraciones aplicadas en una base limpia.
+- [x] `/health` responde.
+- [x] Salt, registro y login funcionando con el script de prueba.
+- [x] Argon2id verificado (revisar el PHC guardado, nunca el `auth_hash`).
+- [x] JWT con expiración y verificación de `iss`/`aud`.
 - [ ] CRUD de bóveda con pruebas de IDOR.
-- [ ] `/qr-check` con clave en entorno, caché y `503` controlado.
+- [x] `/qr-check` con clave en entorno, caché y `503` controlado.
 - [ ] HTTPS con certificado válido y HSTS.
-- [ ] Rate limits activos.
-- [ ] Logs sin datos sensibles.
+- [x] Rate limits activos.
+- [x] Logs sin datos sensibles.
 - [ ] Backups automáticos y restauración probada.
-- [ ] `npm audit` limpio.
+- [x] `npm audit` limpio.
 - [ ] Clave de Safe Browsing restringida por IP y rotada si estuvo expuesta.
 
 ---

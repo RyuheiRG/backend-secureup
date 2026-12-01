@@ -1,4 +1,5 @@
 import { ZodError } from 'zod';
+import { logger } from '../logger.js';
 import { HttpError } from '../utils/HttpError.js';
 
 function errorBody(req, code, message) {
@@ -47,14 +48,13 @@ export function errorHandler(error, req, res, next) {
   }
 
   if (status >= 500) {
+    const log = req.log ?? logger;
+
     if (error instanceof HttpError) {
       // 5xx controlado (p. ej. Safe Browsing caído): no es un fallo interno.
-      console.warn(`Request ${req.id ?? 'unknown'} failed: ${error.code}`);
+      log.warn({ request_id: req.id, code: error.code }, 'controlled server error');
     } else {
-      const detail = process.env.NODE_ENV === 'production'
-        ? (error.name ?? 'Error')
-        : error.message;
-      console.error(`Unhandled error [${req.id ?? 'unknown'}]: ${detail}`);
+      log.error({ err: error, request_id: req.id }, 'unhandled error');
     }
   }
 

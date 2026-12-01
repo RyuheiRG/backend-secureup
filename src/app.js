@@ -1,5 +1,7 @@
 import express from 'express';
+import pinoHttp from 'pino-http';
 import { env } from './config/env.js';
+import { logger } from './logger.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 import { requestId } from './middleware/requestId.js';
 import authRoutes from './routes/auth.routes.js';
@@ -15,6 +17,26 @@ if (env.nodeEnv === 'production') {
 }
 
 app.use(requestId);
+app.use(
+  pinoHttp({
+    logger,
+    genReqId: (req) => req.id,
+    customProps: (req) => ({ request_id: req.id }),
+    serializers: {
+      // Nunca se registran cabeceras ni cuerpos; la query se descarta.
+      req(req) {
+        return {
+          id: req.id,
+          method: req.method,
+          url: req.url?.split('?')[0],
+        };
+      },
+      res(res) {
+        return { statusCode: res.statusCode };
+      },
+    },
+  }),
+);
 app.use(express.json({ limit: '1mb' }));
 
 app.get('/health', (req, res) => {

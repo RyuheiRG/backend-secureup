@@ -28,3 +28,37 @@ test('rechaza un token firmado con otro secreto', async () => {
 
   await assert.rejects(() => verifyAccessToken(token));
 });
+
+test('rechaza un token vencido con el código esperado', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const secret = new Uint8Array(Buffer.from(env.jwtSecret, 'base64'));
+
+  const token = await new SignJWT({})
+    .setProtectedHeader({ alg: 'HS256' })
+    .setSubject('3f1c9a52-7d4e-4b8a-9c21-5e6f7a8b9c0d')
+    .setIssuer(env.jwtIssuer)
+    .setAudience(env.jwtAudience)
+    .setIssuedAt(now - 3600)
+    .setExpirationTime(now - 1800)
+    .sign(secret);
+
+  await assert.rejects(
+    () => verifyAccessToken(token),
+    (error) => error.code === 'ERR_JWT_EXPIRED',
+  );
+});
+
+test('rechaza un token con audiencia distinta', async () => {
+  const secret = new Uint8Array(Buffer.from(env.jwtSecret, 'base64'));
+
+  const token = await new SignJWT({})
+    .setProtectedHeader({ alg: 'HS256' })
+    .setSubject('3f1c9a52-7d4e-4b8a-9c21-5e6f7a8b9c0d')
+    .setIssuer(env.jwtIssuer)
+    .setAudience('otra-app')
+    .setIssuedAt()
+    .setExpirationTime('5m')
+    .sign(secret);
+
+  await assert.rejects(() => verifyAccessToken(token));
+});

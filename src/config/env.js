@@ -47,6 +47,26 @@ function base64Secret(name, minBytes) {
   return raw;
 }
 
+function postgresUrl(name) {
+  const value = required(name);
+  if (value.includes(PLACEHOLDER)) {
+    fail(`${name} still has the placeholder value`);
+  }
+
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    fail(`${name} must be a valid URL`);
+  }
+
+  if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') {
+    fail(`${name} must start with postgres:// or postgresql://`);
+  }
+
+  return value;
+}
+
 function loadEnv() {
   const nodeEnv = read('NODE_ENV') || 'development';
   if (!['development', 'test', 'production'].includes(nodeEnv)) {
@@ -55,18 +75,15 @@ function loadEnv() {
 
   const port = integer('PORT', { min: 1, max: 65535, fallback: 8080 });
 
-  const databaseUrl = required('DATABASE_URL');
-  if (databaseUrl.includes(PLACEHOLDER)) {
-    fail('DATABASE_URL still has the placeholder value');
-  }
-  if (!/^postgres(ql)?:\/\//.test(databaseUrl)) {
-    fail('DATABASE_URL must start with postgres:// or postgresql://');
-  }
+  // Runtime queries use the restricted application role.
+  const databaseUrl = postgresUrl('DATABASE_URL');
+  // Only migrations use this role; it is the owner/admin of the schema.
+  const migrationDatabaseUrl = postgresUrl('MIGRATION_DATABASE_URL');
 
   const jwtSecret = base64Secret('JWT_SECRET', 32);
   const jwtIssuer = required('JWT_ISSUER');
   const jwtAudience = required('JWT_AUDIENCE');
-  const jwtTtlSeconds = integer('JWT_TTL_SECONDS', { min: 60, max: 86400, fallback: 1800 });
+  const jwtTtlSeconds = integer('JWT_TTL_SECONDS', { min: 60, max: 1800, fallback: 1800 });
 
   // Only kdf_version 1 is implemented. The client also rejects anything else.
   const kdfVersion = integer('KDF_VERSION', { min: 1, max: 1, fallback: 1 });
@@ -78,12 +95,12 @@ function loadEnv() {
   const safeBrowsingApiKey = optional('SAFE_BROWSING_API_KEY');
   const safeBrowsingTimeoutMs = integer('SAFE_BROWSING_TIMEOUT_MS', {
     min: 500,
-    max: 10000,
+    max: 3000,
     fallback: 3000,
   });
   const qrCacheTtlSeconds = integer('QR_CACHE_TTL_SECONDS', {
     min: 60,
-    max: 3600,
+    max: 300,
     fallback: 300,
   });
 
@@ -91,6 +108,7 @@ function loadEnv() {
     nodeEnv,
     port,
     databaseUrl,
+    migrationDatabaseUrl,
     jwtSecret,
     jwtIssuer,
     jwtAudience,
