@@ -1,9 +1,26 @@
-node_modules
-.env
+# Contexto mínimo para la imagen de producción.
+# Nunca se envía .env ni secretos al daemon de Docker.
+
 .git
+.github
 .gitignore
+.gitattributes
+.env
+.env.*
+
+node_modules
 coverage
 dist
 test
+deploy
+scripts
+docs
+
 *.log
 README.md
+AGENTS.md
+BACKEND.md
+DESIGN.md
+docker-compose.yml
+Dockerfile
+.dockerignore

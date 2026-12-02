@@ -5,6 +5,9 @@ services:
     build: .
     restart: unless-stopped
     init: true
+    # El apagado ordenado de la API espera hasta 10 s a las conexiones abiertas
+    # y deja 2 s extra para cerrar el pool. Docker debe darle ese margen.
+    stop_grace_period: 15s
     env_file: .env
     ports:
       - "127.0.0.1:8080:8080"

@@ -12,8 +12,9 @@
     "dev": "node --env-file=.env --watch src/server.js",
     "db:migrate": "node src/db/migrate-cli.js",
     "lint": "node scripts/lint.js",
-    "test": "node --env-file=.env --test \"test/unit/*.test.js\"",
-    "test:integration": "node --test \"test/integration/*.test.js\""
+    "test": "node --env-file-if-exists=.env --test \"test/unit/*.test.js\"",
+    "test:integration": "node --test \"test/integration/*.test.js\"",
+    "test:all": "node scripts/test-all.js"
   },
   "dependencies": {
     "@node-rs/argon2": "^2.2.2",

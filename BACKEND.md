@@ -25,28 +25,33 @@
 
 1. Registrar usuarios y autenticarlos con `auth_hash` (nunca con la contraseña maestra).
 2. Emitir y verificar JWT de vida corta.
-3. Guardar, listar, actualizar y borrar blobs cifrados de la bóveda, sin poder descifrarlos.
-4. Verificar URLs contra Google Safe Browsing (proxy con la API key en el servidor).
-5. Eliminar la cuenta y sus datos en cascada (endpoint pendiente de decisión de diseño).
-6. Servir todo por HTTPS.
+3. Verificar URLs contra Google Safe Browsing (proxy con la API key en el servidor).
+4. Servir todo por HTTPS.
 
 ### Fuera del alcance
 
+- El CRUD de la bóveda (`/api/vault`) y el re-cifrado tras cambiar la contraseña maestra. **No forman parte de la entrega final** y no se implementan.
+- El cambio de contraseña maestra desde la app.
 - Descifrar la bóveda o guardar la contraseña maestra.
 - Sincronización en tiempo real, notificaciones push, biometría.
 - Moderación, panel web, iOS.
-- Historial de escaneos compartido entre dispositivos: esta entrega lo guarda solo en Room, en el teléfono. La tabla `scan_history` queda reservada, sin uso todavía.
+- Historial de escaneos compartido entre dispositivos: esta entrega lo guarda solo en Room, en el teléfono.
+- Eliminar la cuenta (endpoint pendiente de decisión de diseño).
+
+Las tablas `vault_entries` y `scan_history` quedan **reservadas y sin uso** en la
+entrega final. El esquema se conserva para no romper migraciones futuras, pero
+ninguna ruta las consulta.
 
 ### Relación con los pasos de la app
 
 | Paso de `AGENTS.md`                 | Estado                     | Qué necesita del backend                                                                                                                                                       |
 | ----------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 4. `CryptoManager`                  | Hecho                      | Nada. Ya existe en la app.                                                                                                                                                     |
-| 5. Bóveda                           | Pospuesto a 26.3.1         | CRUD de blobs + esquema de re-cifrado.                                                                                                                                         |
-| 6. Retrofit + `AuthRepository` real | Pendiente                  | `GET /salt`, `POST /register`, `POST /login`.                                                                                                                                  |
+| 5. Bóveda                           | Fuera de alcance           | Nada en la entrega final. El CRUD y el re-cifrado quedan para una versión posterior.                                                                                           |
+| 6. Retrofit + `AuthRepository` real | Hecho                      | `GET /salt`, `POST /register`, `POST /login`.                                                                                                                                  |
 | 7. Brecha (HIBP)                    | Hecho directo desde la app | Nada. Excepción aprobada el 2026-11-09: HIBP no usa clave y la app envía solo el prefijo de 5 caracteres del SHA-1. El endpoint `POST /api/breach-check` **no se implementa**. |
-| 8. Escáner QR                       | En curso                   | `POST /api/qr-check` (Safe Browsing).                                                                                                                                          |
-| 9. Perfil                           | Parcial (logout hecho)     | Cambio de contraseña maestra (26.3.1) y eliminar cuenta (pendiente).                                                                                                           |
+| 8. Escáner QR                       | Hecho                      | `POST /api/qr-check` (Safe Browsing).                                                                                                                                          |
+| 9. Perfil                           | Parcial (logout hecho)     | Cambio de contraseña maestra: fuera de alcance. Eliminar cuenta: pendiente de diseño.                                                                                          |
 
 ---
 
@@ -194,10 +199,10 @@ CREATE INDEX scan_history_user_scanned_idx
 - `email` se normaliza a `trim().toLowerCase()` antes de guardar y comparar; `CITEXT` ya ignora mayúsculas.
 - `auth_verifier` es la cadena PHC que produce Argon2id, por ejemplo `$argon2id$v=19$m=19456,t=2,p=1$...`.
 - `kdf_salt` es el salt **del cliente** para PBKDF2. No es secreto, pero es único por usuario.
-- `vault_entries.id` lo genera la app porque es el **AAD** del cifrado AES-GCM. El servidor no puede cambiarlo ni regenerarlo: si lo hiciera, el blob quedaría indescifrable.
-- Todas las consultas de bóveda filtran por `id` **y** `user_id`. Un usuario no puede leer ni borrar entradas de otro (IDOR).
+- `vault_entries` queda **reservada y sin uso** en la entrega final. Su contrato (incluido que el `id` lo genera la app porque es el **AAD**) se conserva para una versión futura; ninguna ruta la consulta ahora.
+- Cuando se implemente la bóveda, todas las consultas deberán filtrar por `id` **y** `user_id`. Un usuario no podrá leer ni borrar entradas de otro (IDOR).
 - `ON DELETE CASCADE` garantiza que borrar la cuenta elimina bóveda e historial.
-- Límites: máximo 500 entradas por usuario y 4 KB por blob. Se validan en la aplicación además del `CHECK`.
+- Límites previstos para la bóveda: máximo 500 entradas por usuario y 4 KB por blob. Se validarán en la aplicación además del `CHECK` cuando la funcionalidad exista.
 
 ---
 
@@ -313,7 +318,7 @@ sequenceDiagram
 - Autenticación: `Authorization: Bearer <jwt>` en todos los endpoints salvo `GET /api/auth/salt`, `POST /api/auth/register`, `POST /api/auth/login` y `GET /health`.
 - Fechas: ISO 8601 UTC (`2026-11-09T18:04:00Z`).
 - Binarios: base64 estándar (no URL-safe), con padding.
-- Límite de cuerpo: 1 MB general; 5 MB en el re-cifrado completo de la bóveda.
+- Límite de cuerpo: 1 MB general. Los 5 MB del re-cifrado de la bóveda quedan reservados para una versión futura; no aplican a esta entrega.
 - Cada request lleva `X-Request-Id` (lo genera el servidor si no viene) y se devuelve en la respuesta para depurar sin exponer datos.
 
 Formato único de error:
@@ -355,11 +360,11 @@ Códigos usados:
 | GET    | `/api/auth/salt`          | No   | Necesario           |
 | POST   | `/api/auth/register`      | No   | Necesario           |
 | POST   | `/api/auth/login`         | No   | Necesario           |
-| GET    | `/api/vault`              | Sí   | 26.3.1              |
-| POST   | `/api/vault`              | Sí   | 26.3.1              |
-| PUT    | `/api/vault/{id}`         | Sí   | 26.3.1              |
-| DELETE | `/api/vault/{id}`         | Sí   | 26.3.1              |
-| PUT    | `/api/vault` (re-cifrado) | Sí   | Propuesta 26.3.1    |
+| GET    | `/api/vault`              | Sí   | Fuera de alcance    |
+| POST   | `/api/vault`              | Sí   | Fuera de alcance    |
+| PUT    | `/api/vault/{id}`         | Sí   | Fuera de alcance    |
+| DELETE | `/api/vault/{id}`         | Sí   | Fuera de alcance    |
+| PUT    | `/api/vault` (re-cifrado) | Sí   | Fuera de alcance    |
 | POST   | `/api/qr-check`           | Sí   | Entrega actual      |
 | DELETE | `/api/account`            | Sí   | Pendiente de diseño |
 
@@ -443,7 +448,12 @@ Errores: `400`, `401 INVALID_CREDENTIALS` (siempre el mismo mensaje, exista o no
 
 ---
 
-### 5.7 Bóveda
+### 5.7 Bóveda (fuera de alcance de la entrega final)
+
+> **No implementar en esta entrega.** El CRUD de la bóveda y el re-cifrado quedan
+> documentados como contrato futuro, pero las rutas no existen en el servidor y
+> la tabla `vault_entries` queda reservada y sin uso. La app actual tampoco las
+> consume.
 
 Todas las rutas exigen JWT. El servidor no interpreta `blob`; solo valida longitud y propiedad.
 
@@ -485,7 +495,7 @@ Respuesta `200` con `{id, updated_at}`. Si la entrada no existe **o es de otro u
 
 Respuesta `204`, sin cuerpo. Si no existe o es de otro usuario → `404`.
 
-#### Re-cifrado completo (propuesta para 26.3.1, pendiente de confirmar)
+#### Re-cifrado completo (propuesta futura, fuera de la entrega final)
 
 Al cambiar la contraseña maestra, la app descifra todo con la clave vieja, vuelve a cifrar con la nueva y sube el vault completo en **una sola transacción atómica**:
 
@@ -628,7 +638,7 @@ Estos textos son requisito legal de la API, pero **no están en `DESIGN.md`**: h
 | `GET /api/auth/salt`             | 10/min por IP                      |
 | `POST /api/auth/register`        | 5/hora por IP                      |
 | `POST /api/auth/login`           | 10/min por IP + retraso progresivo |
-| `GET/POST/PUT/DELETE /api/vault` | 120/min por usuario                |
+| `GET/POST/PUT/DELETE /api/vault` | 120/min por usuario (reservado; ruta fuera de alcance) |
 | `POST /api/qr-check`             | 20/min por usuario                 |
 | `DELETE /api/account`            | 3/hora por usuario                 |
 
@@ -952,7 +962,9 @@ Para que el equipo de la app conecte Retrofit sin sorpresas:
 | Motor de base de datos     | Abierto             | PostgreSQL 16.                                              |
 | Dominio y región EC2       | Abierto             | Dominio propio o subdominio; región cercana a los usuarios. |
 | Refresh token              | Abierto             | No en esta versión; JWT de 30 min y re-login.               |
-| Contrato de re-cifrado     | Propuesto           | §5.7; confirmar con la app antes de 26.3.1.                 |
+| Contrato de re-cifrado     | Fuera de alcance    | §5.7; no se implementa en la entrega final.                 |
+| CRUD de bóveda             | Fuera de alcance    | Tabla `vault_entries` reservada y sin uso.                  |
+| Cambio de clave maestra    | Fuera de alcance    | Depende del CRUD de bóveda; no se implementa.               |
 | Eliminar cuenta            | Pendiente de diseño | §5.9.                                                       |
 | Sincronizar `scan_history` | Fuera de alcance    | Se queda local en Room.                                     |
 | Cambio a Safe Browsing v5  | Futuro              | Solo si Google apaga v4.                                    |
@@ -967,14 +979,15 @@ Para que el equipo de la app conecte Retrofit sin sorpresas:
 - [x] Salt, registro y login funcionando con el script de prueba.
 - [x] Argon2id verificado (revisar el PHC guardado, nunca el `auth_hash`).
 - [x] JWT con expiración y verificación de `iss`/`aud`.
-- [ ] CRUD de bóveda con pruebas de IDOR.
+- [x] Alcance cerrado: CRUD de bóveda y cambio de contraseña maestra **fuera de alcance**; `vault_entries` y `scan_history` reservadas y sin uso.
 - [x] `/qr-check` con clave en entorno, caché y `503` controlado.
-- [ ] HTTPS con certificado válido y HSTS.
-- [x] Rate limits activos.
+- [ ] HTTPS con certificado válido y HSTS. La configuración está en `deploy/nginx.conf`; falta desplegarla y verificarla.
+- [x] Rate limits activos en Express; `limit_req` incluido en `deploy/nginx.conf` (pendiente de desplegar).
 - [x] Logs sin datos sensibles.
-- [ ] Backups automáticos y restauración probada.
+- [ ] Backups automáticos y restauración probada. Los scripts están en `scripts/backup.sh` y `scripts/restore.sh`; falta programar el cron y probar la restauración en EC2.
 - [x] `npm audit` limpio.
 - [ ] Clave de Safe Browsing restringida por IP y rotada si estuvo expuesta.
+- [x] CI con lint, pruebas unitarias y build de Docker (`.github/workflows/ci.yml`).
 
 ---
 

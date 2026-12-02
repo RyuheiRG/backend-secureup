@@ -9,19 +9,29 @@ API REST del proyecto académico **SecureUP** (Desarrollo de Aplicaciones Móvil
 
 1. Registra y autentica usuarios con `auth_hash`, nunca con la contraseña maestra.
 2. Emite y verifica JWT de vida corta.
-3. Guarda blobs cifrados de la bóveda sin poder descifrarlos (26.3.1).
-4. Hace de proxy a Google Safe Browsing.
-5. Elimina la cuenta y sus datos en cascada (pendiente de diseño).
+3. Hace de proxy a Google Safe Browsing.
+4. Sirve todo por HTTPS en producción.
 
 El servidor **nunca** ve la contraseña maestra, la `vaultKey` ni el contenido en claro de la bóveda.
 
-## Estado
+## Estado y alcance de la entrega final
 
-Fase 5: autenticación con Argon2id y JWT, más `POST /api/qr-check` con validación
-de URL, proxy a Google Safe Browsing, caché y rate limit. La llamada real a Safe
-Browsing está probada con una URL segura y las URLs de prueba de Google
-(`testsafebrowsing.appspot.com`). Faltan el CRUD de la bóveda (26.3.1) y
-eliminar cuenta (pendiente de diseño).
+Entrega actual: autenticación con Argon2id y JWT, más `POST /api/qr-check` con
+validación de URL, proxy a Google Safe Browsing, caché y rate limit. La llamada
+real a Safe Browsing está probada con una URL segura y las URLs de prueba de
+Google (`testsafebrowsing.appspot.com`).
+
+**Fuera del alcance de la entrega final:**
+
+- El CRUD de la bóveda (`/api/vault`) y el re-cifrado tras cambiar la contraseña
+  maestra. No se implementan en esta entrega.
+- El cambio de contraseña maestra desde la app.
+- Eliminar la cuenta (sigue pendiente de diseño).
+
+Las tablas `vault_entries` y `scan_history` quedan **reservadas y sin uso**. El
+esquema se conserva para no romper migraciones futuras, pero ninguna ruta las
+consulta en esta entrega. El historial de escaneos vive solo en Room, en el
+teléfono.
 
 ## Stack
 
@@ -59,6 +69,9 @@ Respuesta esperada de `/health`:
 | POST | `/api/auth/login` | No | Listo |
 | POST | `/api/qr-check` | Sí | Listo (sin API key: `503`) |
 
+`/api/vault` y el cambio de contraseña maestra **no** forman parte de esta
+entrega; la app no los consume todavía.
+
 ### Flujo de autenticación
 
 1. La app pide `GET /api/auth/salt?email=...`.
@@ -74,7 +87,7 @@ Argon2id: `memoryCost=19456`, `timeCost=2`, `parallelism=1`, `outputLen=32`. JWT
 
 ## Base de datos y migraciones
 
-Las migraciones SQL viven en `src/db/migrations/` y se aplican automáticamente al arrancar el API. El runner registra cada archivo en `schema_migrations` y usa un advisory lock para evitar ejecuciones simultáneas. Tablas: `users`, `vault_entries` y `scan_history` (esta última reservada; el historial de esta entrega se guarda en Room, en el teléfono).
+Las migraciones SQL viven en `src/db/migrations/` y se aplican automáticamente al arrancar el API. El runner registra cada archivo en `schema_migrations` y usa un advisory lock para evitar ejecuciones simultáneas. Tablas: `users`, `vault_entries` y `scan_history`. Las dos últimas quedan **reservadas y sin uso** en esta entrega: el historial de escaneos se guarda en Room, en el teléfono, y el CRUD de la bóveda está fuera de alcance.
 
 La API consulta con `DATABASE_URL` y el rol limitado `secureup_app` (solo `SELECT/INSERT/UPDATE/DELETE`). Las migraciones usan `MIGRATION_DATABASE_URL` y el rol owner; el rol de app se crea en `db/init/001-app-role.sh`.
 
@@ -88,12 +101,38 @@ docker compose exec api npm run db:migrate
 
 ```powershell
 npm run lint               # verificación de sintaxis de src/ y test/
-npm test                   # 29 pruebas unitarias
-.\scripts\test-integration.ps1   # integración contra API y base reales
+npm test                   # pruebas unitarias
+npm run test:all           # lint + unitarias + integración (requiere Docker)
 npm audit --omit=dev
 ```
 
-El script de integración copia `test/` al contenedor, ejecuta las pruebas y reinicia el API para limpiar los rate limits en memoria. Las pruebas unitarias usan un upstream falso; la integración real con Google se comprobó con `https://example.com/` y las URLs de prueba de `testsafebrowsing.appspot.com`. Para derivar un `auth_hash` de prueba: `node scripts/derive-test-keys.js 'correct horse battery staple' '<salt-base64>' 600000`.
+`npm run test:all` ejecuta la suite completa: lint, pruebas unitarias y después las de integración dentro del contenedor `api` (con la red interna de Docker y el `.env` real). Al terminar reinicia el API para limpiar los rate limits en memoria. Requiere `docker compose up -d --build` y un `.env` válido. `.\scripts\test-integration.ps1` sigue disponible para correr solo la integración en Windows.
+
+Las pruebas de integración copian `test/` al contenedor, ejecutan las pruebas y reinician el API. Las pruebas unitarias usan un upstream falso; la integración real con Google se comprobó con `https://example.com/` y las URLs de prueba de `testsafebrowsing.appspot.com`. Para derivar un `auth_hash` de prueba: `node scripts/derive-test-keys.js 'correct horse battery staple' '<salt-base64>' 600000`.
+
+GitHub Actions ejecuta en cada push y PR: `npm ci`, `npm run lint`, `npm test` y `docker build` (`.github/workflows/ci.yml`). La integración no corre en CI porque necesita PostgreSQL y secretos; se ejecuta en local con `npm run test:all`.
+
+## Despliegue en EC2
+
+Guía reproducible en [`deploy/README.md`](deploy/README.md): nginx con TLS de
+certbot, renovación automática, HSTS, cabeceras de seguridad, `limit_req` en
+`/api/auth/*` y `/health`, security group esperado, backups y restauración. La
+configuración lista para copiar es [`deploy/nginx.conf`](deploy/nginx.conf) y las
+variables de producción están en [`.env.production.example`](.env.production.example)
+(sin valores reales).
+
+## Backups
+
+```bash
+BACKUP_DIR=/var/backups/secureup ./scripts/backup.sh   # pg_dump comprimido, retención 7 días
+RESTORE_DB=secureup_restore_test ./scripts/restore.sh /var/backups/secureup/secureup-YYYY-MM-DD.dump
+```
+
+`scripts/backup.sh` escribe primero un temporal, solo lo renombra si no está
+vacío y conserva 7 copias diarias. `scripts/restore.sh` restaura por defecto en
+una base de prueba; para la base real exige `CONFIRM_RESTORE=yes` y detiene el
+API durante la restauración. El procedimiento de prueba está en
+[`deploy/README.md`](deploy/README.md) §8.
 
 ## Variables de entorno
 
@@ -103,6 +142,9 @@ El script de integración copia `test/` al contenedor, ejecuta las pruebas y rei
 
 - Sin secretos en el repositorio: todo va en `.env`.
 - Solo HTTPS en producción; la base de datos no se expone fuera de Docker.
+- Cabeceras de seguridad en nginx (`deploy/nginx.conf`): HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` y `Referrer-Policy: no-referrer`. Se aplican solo ahí, sin helmet, para no duplicarlas.
+- `limit_req` en nginx para `/api/auth/*` y `/health`, además de los límites exactos de Express (`429` con `Retry-After`).
 - La API usa un rol de base sin DDL ni superusuario; las migraciones usan otro rol.
 - `pino` registra método, ruta sin query, estado, duración y `request_id`, con redacción de `Authorization`, `auth_hash`, blobs y passwords.
 - Errores con formato único de `BACKEND.md` §5.1; nunca stack traces.
+- Apagado ordenado: deja de aceptar tráfico, cierra conexiones idle y fuerza las abiertas a los 10 s (`server.closeAllConnections()`), para que el contenedor termine rápido sin cortar peticiones en curso.

@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - develop
+      - main
+      - 'feature/**'
+      - 'fix/**'
+  pull_request:
+    branches:
+      - develop
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Lint y pruebas unitarias
+    runs-on: ubuntu-latest
+    env:
+      # Valores de CI, no secretos reales. Solo permiten que src/config/env.js
+      # valide la configuración al importar los módulos.
+      NODE_ENV: test
+      PORT: '8080'
+      DATABASE_URL: postgres://secureup_app:ci-not-a-secret@localhost:5432/secureup
+      MIGRATION_DATABASE_URL: postgres://secureup:ci-not-a-secret@localhost:5432/secureup
+      JWT_SECRET: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      JWT_ISSUER: secureup-api
+      JWT_AUDIENCE: secureup-app
+      JWT_TTL_SECONDS: '1800'
+      KDF_VERSION: '1'
+      KDF_ITERATIONS: '600000'
+      PENDING_SALT_SECRET: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      SAFE_BROWSING_TIMEOUT_MS: '3000'
+      QR_CACHE_TTL_SECONDS: '300'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Pruebas unitarias
+        run: npm test
+
+  docker:
+    name: Build de la imagen Docker
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Construir imagen
+        run: docker build --tag secureup-api:ci .
