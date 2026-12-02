@@ -23,9 +23,12 @@ Responsabilidades:
 1. Registrar y autenticar usuarios con `auth_hash`, nunca con la contraseña
    maestra.
 2. Emitir y verificar JWT de vida corta.
-3. Guardar blobs cifrados de la bóveda sin poder descifrarlos.
-4. Servir de proxy a Google Safe Browsing.
-5. Eliminar la cuenta y sus datos en cascada (pendiente de diseño).
+3. Servir de proxy a Google Safe Browsing.
+4. Eliminar la cuenta y sus datos en cascada (pendiente de diseño).
+
+El CRUD de la bóveda y el cambio de contraseña maestra quedan **fuera del
+alcance de la entrega final**; las tablas `vault_entries` y `scan_history` están
+reservadas y sin uso.
 
 Fuera de alcance: descifrar la bóveda, guardar el historial de escaneos (la
 tabla `scan_history` está reservada y esta entrega no la usa), sincronización en
@@ -108,7 +111,8 @@ Estado por endpoint:
 
 - Entrega actual: `GET /health`, `GET /api/auth/salt`, `POST /api/auth/register`,
   `POST /api/auth/login`, `POST /api/qr-check`.
-- 26.3.1: `GET|POST|PUT|DELETE /api/vault` y el re-cifrado atómico.
+- Fuera de alcance: `GET|POST|PUT|DELETE /api/vault`, el re-cifrado atómico y el
+  cambio de contraseña maestra. Las tablas quedan reservadas y sin uso.
 - Pendiente de diseño: `DELETE /api/account`.
 - **No implementes** `POST /api/breach-check`: HIBP se consulta desde la app con
   k-anonimato (solo viaja el prefijo SHA-1 de 5 caracteres).
@@ -160,11 +164,10 @@ endpoint, cubre como mínimo:
    migración inicial.
 2. `GET /api/auth/salt`, `POST /api/auth/register`, `POST /api/auth/login` y JWT.
 3. `POST /api/qr-check` con Safe Browsing, caché y timeout.
-4. `/api/vault` y re-cifrado atómico (26.3.1).
+4. Despliegue: nginx con TLS, backups y CI.
 5. `DELETE /api/account` cuando se decida el diseño.
 
-No empieces el punto 4 sin el 2 probado: la app no puede dejar
-`FakeAuthRepository` hasta que existan los tres endpoints de autenticación.
+El CRUD de la bóveda y el re-cifrado **no** forman parte de la entrega final.
 
 ## 10. Referencias
 
