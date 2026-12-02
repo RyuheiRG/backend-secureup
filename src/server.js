@@ -5,6 +5,8 @@ import { pool } from './db/pool.js';
 import { logger } from './logger.js';
 import { getDummyVerifier } from './services/password.service.js';
 
+const SHUTDOWN_TIMEOUT_MS = 10_000;
+
 async function start() {
   if (!env.safeBrowsingApiKey) {
     logger.warn('SAFE_BROWSING_API_KEY is not configured; /api/qr-check will return 503');
@@ -25,8 +27,30 @@ async function start() {
     shuttingDown = true;
     logger.info({ signal }, 'shutdown requested');
 
+    // Deja de aceptar tráfico y cierra las conexiones idle de inmediato.
+    server.closeIdleConnections();
+
+    // Si una petición se queda colgada, fuerza el cierre a los 10 s. El
+    // callback de close() se ejecuta después y permite cerrar el pool.
+    const forceCloseTimer = setTimeout(() => {
+      logger.warn({ timeoutMs: SHUTDOWN_TIMEOUT_MS }, 'forcing open connections closed');
+      server.closeAllConnections();
+    }, SHUTDOWN_TIMEOUT_MS);
+    forceCloseTimer.unref();
+
+    // Red de seguridad: si el pool tampoco termina, no dejamos el contenedor
+    // colgado hasta que Docker lo mate.
+    const hardExitTimer = setTimeout(() => {
+      logger.warn('shutdown did not finish in time; exiting');
+      process.exit(1);
+    }, SHUTDOWN_TIMEOUT_MS + 2_000);
+    hardExitTimer.unref();
+
     server.close(async () => {
+      clearTimeout(forceCloseTimer);
+      clearTimeout(hardExitTimer);
       await pool.end();
+      logger.info('shutdown complete');
       process.exit(0);
     });
   }
