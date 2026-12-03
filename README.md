@@ -5,6 +5,18 @@ API REST del proyecto académico **SecureUP** (Desarrollo de Aplicaciones Móvil
 > **Contrato:** [`BACKEND.md`](BACKEND.md) es la fuente de verdad de rutas, campos, esquema y criptografía.
 > **Reglas de trabajo:** [`AGENTS.md`](AGENTS.md).
 
+## Producción
+
+Desplegado en AWS (EC2 + Docker Compose + nginx con TLS de Let's Encrypt):
+
+- API: <https://secureup-api.ddns.net/>
+- Health: <https://secureup-api.ddns.net/health>
+
+El API escucha en `127.0.0.1:8080` y PostgreSQL no publica puertos: solo nginx
+atiende desde internet y termina TLS. La instancia pertenece a un laboratorio de
+AWS Academy y puede apagarse al cerrar la sesión del curso, así que el despliegue
+es reproducible con [`deploy/README.md`](deploy/README.md).
+
 ## Qué hace
 
 1. Registra y autentica usuarios con `auth_hash`, nunca con la contraseña maestra.
@@ -15,6 +27,8 @@ API REST del proyecto académico **SecureUP** (Desarrollo de Aplicaciones Móvil
 El servidor **nunca** ve la contraseña maestra, la `vaultKey` ni el contenido en claro de la bóveda.
 
 ## Estado y alcance de la entrega final
+
+**Versión:** `1.0.0`, entrega final del curso (app Android `26.3.1`).
 
 Entrega actual: autenticación con Argon2id y JWT, más `POST /api/qr-check` con
 validación de URL, proxy a Google Safe Browsing, caché y rate limit. La llamada
