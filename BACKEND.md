@@ -677,7 +677,7 @@ Responde `429` con `Retry-After`. Si hay proxy inverso, configura `app.set('trus
 
 ### 8.1 Infraestructura
 
-- Ubuntu 24.04 LTS, `t3.micro` o similar, **Elastic IP** (necesaria para restringir la API key).
+- Ubuntu 26.04 LTS, `t3.micro` o similar, **Elastic IP** (necesaria para restringir la API key).
 - Security group:
   - `22/tcp` solo desde la IP del equipo.
   - `80/tcp` y `443/tcp` desde `0.0.0.0/0`.
@@ -747,7 +747,9 @@ server {
 }
 
 server {
-    listen 443 ssl http2;
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
     server_name api.tudominio.com;
 
     ssl_certificate     /etc/letsencrypt/live/api.tudominio.com/fullchain.pem;

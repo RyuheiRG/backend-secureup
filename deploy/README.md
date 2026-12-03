@@ -27,7 +27,7 @@ nginx (host) ──► API Node (127.0.0.1:8080, contenedor)
 
 | Recurso | Valor |
 | --- | --- |
-| SO | Ubuntu 24.04 LTS |
+| SO | Ubuntu 26.04 LTS |
 | Instancia | `t3.small` recomendada (`t3.micro` puede quedarse corta con PostgreSQL + Node) |
 | IP | **Elastic IP** asociada (necesaria para restringir la API key de Google) |
 | Disco | EBS de 16 GB o más |
